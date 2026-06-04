@@ -243,29 +243,7 @@
                 await html5QrCode.stop();
             }
         } catch(e) {}
-        startCameraStream();
-        btn.textContent = '🔄 Оживить камеру (без перезагрузки)';
-    }
-
-    function checkTorchSupport() {
-        const video = document.querySelector('#reader video');
-        if (video && video.srcObject) {
-            const track = video.srcObject.getVideoTracks()[0];
-            if (track && track.getCapabilities && track.getCapabilities().torch) {
-                document.getElementById('torch-toggle').style.display = 'flex';
-            }
-        }
-    }
-
-    async function toggleTorch() {
-        if (!html5QrCode || !html5QrCode.isScanning) return;
-        try {
-            isTorchOn = !isTorchOn;
-            await html5QrCode.applyVideoConstraints({ advanced: [{ torch: isTorchOn }] });
-            document.getElementById('torch-toggle').classList.toggle('active', isTorchOn);
-        } catch (e) { console.error("Фонарик сбоит", e); }
-    }
-
+      tartCameraStream()
     // ==========================================
     // ОБРАБОТКА ДУБЛИКАТОВ НА ТЕЛЕФОНЕ
     // ==========================================
