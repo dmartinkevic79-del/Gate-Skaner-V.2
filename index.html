@@ -288,48 +288,57 @@
     // ==========================================
     // ВЗАИМОДЕЙСТВИЕ С СЕРВЕРОМ
     // ==========================================
-    async function sendDataToServer() {
+  async function sendData() {
         const route = document.getElementById('route-select').value;
         const status = document.getElementById('status-display');
-        
-        if (isSending || appState.routes[route].length === 0) return;
+        const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyYdqLYYn0z6m8UgpS6mpWtw199xB0Eqbm6Oc2fI8haklkhd3ajBuI4Tu_OHvaopwb0/exec';
+
+        // 1. Ставим сканирование на паузу перед тяжелым сетевым запросом,
+        // чтобы разгрузить процессор смартфона и избежать зависания картинки
+        if (html5QrCode) {
+            try { html5QrCode.pause(); } catch(e) { console.error("Пауза сканера:", e); }
+        }
 
         isSending = true;
+        updateInterface();
         status.textContent = 'Отправка...';
-        updateInterface();
-
-        const packageData = [...appState.routes[route]];
-        appState.sendingQueue.push({ route: route, data: packageData });
-        appState.routes[route] = []; 
-        saveToLocalStorage();
-        updateInterface();
+        status.style.color = 'var(--accent-blue)';
 
         try {
-            const response = await fetch(FRONT_CONFIG.URL, {
+            const response = await fetch(WEB_APP_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ route: route, data: packageData })
+                body: JSON.stringify({ route: route, data: routesStore[route] })
             });
+            if (!response.ok) throw new Error('Ошибка сервера');
 
-            if (!response.ok) throw new Error();
-            
-            const txt = await response.text();
-            if (!txt.includes("success")) throw new Error();
-
-            appState.sendingQueue = [];
-            saveToLocalStorage();
+            // Очищаем локальные данные для этого маршрута после успешной отправки
+            routesStore[route] = [];
+            saveToLocal();
             lastScannedCode = null;
+
+            // Выводим статус успеха
             status.textContent = 'Успешно отправлено!';
             status.style.color = 'var(--accent-green)';
+
+            // 2. Автоматически возвращаем статус в рабочий режим через 2.5 секунды
+            setTimeout(() => {
+                status.textContent = 'Готов к работе';
+                status.style.color = 'var(--accent-green)';
+            }, 2500);
+
         } catch (err) {
-            appState.routes[route] = [...packageData, ...appState.routes[route]];
-            appState.sendingQueue = [];
-            saveToLocalStorage();
-            alert('Сбой связи! Пакет сохранен в памяти телефона. Повторите попытку.');
-            status.textContent = 'Ошибка сети!';
+            alert('Ошибка сети! Данные сохранены локально.');
+            status.textContent = 'Ошибка!';
             status.style.color = 'var(--accent-red)';
         } finally {
             isSending = false;
+
+            // 3. В любом случае снимаем сканер с паузы после завершения процесса
+            if (html5QrCode) {
+                try { html5QrCode.resume(); } catch(e) { console.error("Возобновление сканера:", e); }
+            }
+
             updateInterface();
         }
     }
