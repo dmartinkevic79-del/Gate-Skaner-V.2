@@ -84,17 +84,36 @@
             border: none; font-size: 18px; font-weight: 600; outline: none;
         }
 
+        /* --- Кнопки управления камерой --- */
+        .controls-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 5px;
+            width: 100%;
+        }
+        
+        .btn-secondary {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.08);
+            color: #8e8e93; border: none; padding: 12px 8px;
+            border-radius: 12px; font-size: 13px; font-weight: 500;
+            cursor: pointer; transition: 0.2s;
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+        .btn-secondary:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+
         .btn-send {
             background: var(--accent-green);
             color: black; border: none; padding: 18px;
             border-radius: 16px; font-size: 17px; font-weight: 700;
-            width: 100%; cursor: pointer; margin-top: 10px;
+            width: 100%; cursor: pointer; margin-top: 15px;
         }
         .btn-send:disabled { background: #3a3a3c; color: #8e8e93; }
 
         #status-display {
             text-align: center; font-size: 22px; font-weight: 700;
-            margin: 15px 0; min-height: 30px; color: var(--accent-green);
+            margin: 15px 0 10px 0; min-height: 30px; color: var(--accent-green);
         }
 
         .history-item {
@@ -142,6 +161,11 @@
 
     <div id="status-display">Запуск камеры...</div>
 
+    <div class="controls-group">
+        <button id="restart-cam-btn" class="btn-secondary" onclick="handleCameraRestart()">🔄 Оживить</button>
+        <button id="switch-cam-btn" class="btn-secondary" onclick="switchCamera()" style="display: none;">📷 Линза</button>
+    </div>
+
     <button class="btn-send" id="send-btn" onclick="sendData()">
         Отправить данные (0)
     </button>
@@ -164,10 +188,13 @@
     let audioContext = null;
     let isSending = false;
     let isTorchOn = false;
-    let scannerInstance = null;
     
     const html5QrCode = new Html5Qrcode("reader");
-    scannerInstance = html5QrCode;
+    let scannerInstance = html5QrCode;
+
+    // Глобальные переменные для переключения линз
+    let availableRearCameras = [];
+    let currentCameraIndex = 0;
 
     function saveToLocal() {
         localStorage.setItem('scanner_routes', JSON.stringify(routesStore));
@@ -203,9 +230,7 @@
         if (!scannerInstance) return;
         try {
             const state = !isTorchOn;
-            await scannerInstance.applyVideoConstraints({
-                advanced: [{ torch: state }]
-            });
+            await scannerInstance.applyVideoConstraints({ advanced: [{ torch: state }] });
             isTorchOn = state;
             document.getElementById('torch-toggle').classList.toggle('active', isTorchOn);
         } catch (err) {
@@ -245,11 +270,9 @@
         if (navigator.vibrate) navigator.vibrate(50);
 
         const now = new Date();
-        const timeWithSeconds = now.toLocaleTimeString('ru-RU');
-
         routesStore[currentRoute].unshift({ 
             id: cleanId, 
-            time: timeWithSeconds 
+            time: now.toLocaleTimeString('ru-RU') 
         });
         
         saveToLocal();
@@ -275,12 +298,10 @@
     async function sendData() {
         const route = document.getElementById('route-select').value;
         const status = document.getElementById('status-display');
-        // Вставь сюда актуальную ссылку из нового развертывания Google Apps Script
         const WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbyR4YcCDh-iRMbO1VCsvzuc76qh-LxdR-GxBFRz0SEdbcJr1JOwklabRoC2Vif3-whGhg/exec';
 
-        // Ставим камеру на паузу
         if (html5QrCode && html5QrCode.isScanning) {
-            try { html5QrCode.pause(); } catch(e) { console.error("Пауза сканера:", e); }
+            try { html5QrCode.pause(); } catch(e) {}
         }
 
         isSending = true;
@@ -303,7 +324,6 @@
             status.textContent = 'Успешно отправлено!';
             status.style.color = 'var(--accent-green)';
 
-            // Возврат в рабочий режим через 2.5 секунды
             setTimeout(() => {
                 status.textContent = 'Готов к работе';
                 status.style.color = 'var(--accent-green)';
@@ -315,47 +335,38 @@
             status.style.color = 'var(--accent-red)';
         } finally {
             isSending = false;
-            // Снимаем камеру с паузы
             if (html5QrCode) {
-                try { html5QrCode.resume(); } catch(e) { console.error("Возобновление сканера:", e); }
+                try { html5QrCode.resume(); } catch(e) {}
             }
             updateInterface();
         }
     }
 
-    // --- БЛОК ОПТИМАЛЬНОЙ КАМЕРЫ ---
+    // --- БЛОК ЛОГИКИ КАМЕР (Выбор, Оживление, Переключение) ---
+
     function initOptimalCamera() {
         Html5Qrcode.getCameras().then(cameras => {
             if (cameras && cameras.length > 0) {
-                const rearCameras = cameras.filter(camera => 
+                // Собираем все доступные задние камеры
+                availableRearCameras = cameras.filter(camera => 
                     camera.label.toLowerCase().includes('back') || 
                     camera.label.toLowerCase().includes('rear') ||
                     camera.label.toLowerCase().includes('environment') ||
                     camera.label.toLowerCase().includes('камера') ||
                     camera.label.toLowerCase().includes('0,')
                 );
+                
+                // Если не удалось отфильтровать по меткам, берем все доступные
+                if (availableRearCameras.length === 0) availableRearCameras = cameras;
 
-                const selectedCamera = rearCameras.length > 0 ? rearCameras[rearCameras.length - 1] : cameras[0];
-                const cameraId = selectedCamera.id;
+                // Показываем кнопку переключения линзы, если доступно больше одной камеры
+                if (availableRearCameras.length > 1) {
+                    document.getElementById('switch-cam-btn').style.display = 'block';
+                }
 
-                const config = { 
-                    fps: 25, 
-                    qrbox: { width: 280, height: 280 },
-                    aspectRatio: 1.7777777778
-                };
-
-                html5QrCode.start(
-                    cameraId, 
-                    config, 
-                    onScanSuccess
-                ).then(() => {
-                    document.getElementById('status-display').textContent = 'Готов к работе';
-                    document.getElementById('status-display').style.color = 'var(--accent-green)';
-                    checkTorch(html5QrCode);
-                }).catch(err => {
-                    console.error("Ошибка старта по ID линзы, включаем резерв:", err);
-                    startFallback();
-                });
+                // По умолчанию берем последнюю (обычно это основная камера высокого разрешения)
+                currentCameraIndex = availableRearCameras.length - 1;
+                startScannerWithCurrentCamera();
             } else {
                 startFallback();
             }
@@ -363,6 +374,59 @@
             console.error("Ошибка перебора линз:", err);
             startFallback();
         });
+    }
+
+    function startScannerWithCurrentCamera() {
+        const cameraId = availableRearCameras[currentCameraIndex].id;
+        const config = { 
+            fps: 25, 
+            qrbox: { width: 280, height: 280 },
+            aspectRatio: 1.7777777778
+        };
+
+        html5QrCode.start(cameraId, config, onScanSuccess)
+            .then(() => {
+                document.getElementById('status-display').textContent = 'Готов к работе';
+                document.getElementById('status-display').style.color = 'var(--accent-green)';
+                checkTorch(html5QrCode);
+            }).catch(err => {
+                console.error("Ошибка старта по ID линзы, включаем резерв:", err);
+                startFallback();
+            });
+    }
+
+    // Функция ручного переключения линз по кругу
+    async function switchCamera() {
+        const btn = document.getElementById('switch-cam-btn');
+        btn.textContent = '🔄 Линза...';
+        
+        if (html5QrCode && html5QrCode.isScanning) {
+            try { await html5QrCode.stop(); } catch(e) {}
+        }
+        
+        // Переходим к следующей камере в массиве
+        currentCameraIndex = (currentCameraIndex + 1) % availableRearCameras.length;
+        startScannerWithCurrentCamera();
+        
+        btn.textContent = '📷 Линза';
+    }
+
+    // Функция оживления зависшего трека
+    async function handleCameraRestart() {
+        const btn = document.getElementById('restart-cam-btn');
+        btn.textContent = 'Запуск...';
+        
+        if (html5QrCode && html5QrCode.isScanning) {
+            try { await html5QrCode.stop(); } catch(e) {}
+        }
+        
+        if (availableRearCameras.length > 0) {
+            startScannerWithCurrentCamera();
+        } else {
+            startFallback();
+        }
+        
+        btn.textContent = '🔄 Оживить';
     }
 
     function startFallback() {
@@ -387,11 +451,12 @@
             const track = videoElement.srcObject.getVideoTracks()[0];
             if (track && track.getCapabilities && track.getCapabilities().torch) {
                 document.getElementById('torch-toggle').style.display = 'flex';
+            } else {
+                document.getElementById('torch-toggle').style.display = 'none';
             }
         }
     }
 
-    // Запускаем инициализацию камеры
     initOptimalCamera();
     updateInterface();
 </script>
